@@ -1,4 +1,5 @@
 const { parsePagination, buildPaginationMeta } = require("../utils/pagination");
+const { sanitizeSearchPattern } = require("../utils/sanitize");
 
 let supabase;
 try {
@@ -37,12 +38,9 @@ const getAllProducts = async (filters = {}) => {
     query = query.ilike("category", String(category).trim());
   }
 
-  const rawSearch = (search ?? q ?? "").toString().trim();
-  if (rawSearch) {
-    const safeSearch = rawSearch.replace(/[,()]/g, " ").trim();
-    if (safeSearch) {
-      query = query.or(`name.ilike.%${safeSearch}%,description.ilike.%${safeSearch}%`);
-    }
+  const safeSearch = sanitizeSearchPattern(search ?? q ?? "");
+  if (safeSearch) {
+    query = query.or(`name.ilike.%${safeSearch}%,description.ilike.%${safeSearch}%`);
   }
 
   if (minPrice !== undefined && minPrice !== "" && !Number.isNaN(Number(minPrice))) {
