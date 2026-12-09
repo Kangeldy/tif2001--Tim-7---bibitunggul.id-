@@ -6,6 +6,7 @@ const productRoutes = require("./routes/productRoutes");
 const authRoutes = require("./routes/authRoutes");
 const orderRoutes = require("./routes/orderRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const healthRoutes = require("./routes/healthRoutes");
 const errorMiddleware = require("./middlewares/errorMiddleware");
 
 const app = express();
@@ -29,6 +30,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/orders", orderRoutes);
 // Routes agregasi statistik dasbor
 app.use("/api/dashboard", dashboardRoutes);
+// Routes health check & verifikasi database pool
+app.use("/api/health", healthRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
