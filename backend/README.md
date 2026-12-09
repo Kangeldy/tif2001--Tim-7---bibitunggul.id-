@@ -124,3 +124,21 @@ File skema & migrasi:
 
 - **Sanitasi Input (`middlewares/sanitizeMiddleware.js`, `utils/sanitize.js`):** Membersihkan `req.body`, `req.query`, dan `req.params` dari tag HTML/script (XSS), null bytes, karakter kontrol berbahaya, protokol `javascript:`, serta key prototype pollution (`__proto__`, `constructor`, `prototype`), sambil menjaga field password tetap utuh.
 - **Pengaturan CORS (`config/corsConfig.js`):** Whitelist origin berbasis environment variable `CORS_ORIGINS` (dan origin dev lokal saat non-production), mendukung `credentials: true`, preflight caching (`maxAge: 86400`), dan menolak origin tidak terdaftar dengan status `403`.
+
+---
+
+## 5. Verifikasi Stabilitas Koneksi Database Pool Cloud (Pertemuan 13)
+
+- **Konfigurasi Pool Produksi (`config/dbPool.js`):** Mengelola `pg.Pool` untuk PostgreSQL / Supabase Connection Pooler (`DATABASE_URL`) dengan SSL cloud otomatis, `keepAlive`, batas koneksi (`DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS`, `DB_CONNECTION_TIMEOUT_MS`), handler idle-client error, mekanisme `queryWithRetry` untuk error jaringan sementara, serta graceful shutdown (`SIGINT`/`SIGTERM`).
+- **Endpoint Health & Pool Readiness:**
+  - `GET /api/health` — Liveness probe server (tambahkan `?check=db` untuk pengecekan database langsung).
+  - `GET /api/health/db` — Readiness probe yang memverifikasi koneksi `pg.Pool` dan Supabase Cloud REST serta mengembalikan metrik pool (`totalCount`, `idleCount`, `waitingCount`, `latencyMs`).
+  - `GET /api/health/db/stability` *(Admin)* — Menjalankan uji beban konkuren (`concurrency`, `rounds`) pada database pool dan mengembalikan statistik latensi (`minMs`, `avgMs`, `p95Ms`, `maxMs`).
+- **Skrip Verifikasi CLI:**
+  ```bash
+  # Verifikasi pool database lokal/cloud dari .env
+  npm run verify:db-pool
+
+  # Verifikasi langsung terhadap server produksi cloud
+  node scripts/verifyDbPoolStability.js --url https://domain-cloud-anda.com --concurrency 15 --rounds 3
+  ```

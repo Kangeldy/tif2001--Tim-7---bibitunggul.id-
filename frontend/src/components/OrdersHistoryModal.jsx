@@ -5,11 +5,10 @@ const rupiah = v => new Intl.NumberFormat('id-ID', { style: 'currency', currency
 
 export default function OrdersHistoryModal({ onClose }) {
   const [orders, setOrders] = useState(() => getOrders())
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let active = true
-    setLoading(true)
     fetchOrders().then(data => {
       if (active && Array.isArray(data)) {
         setOrders(data)
