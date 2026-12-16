@@ -10,15 +10,27 @@ function normalizeOrigin(origin) {
   return String(origin || "").trim().replace(/\/+$/, "");
 }
 
+function isSafeExplicitOrigin(origin) {
+  const normalized = normalizeOrigin(origin);
+  if (!normalized || normalized === "*") {
+    return false;
+  }
+  return /^https?:\/\/[^/\s]+$/i.test(normalized);
+}
+
+/**
+ * Mengambil daftar origin yang diizinkan.
+ * Pada mode production, wildcard (*) ditolak dan tidak ada fallback ke origin dev lokal.
+ */
 function getAllowedOrigins() {
   const envRaw = process.env.CORS_ORIGINS || process.env.FRONTEND_URL || "";
   const envOrigins = envRaw
     .split(",")
     .map(normalizeOrigin)
-    .filter(Boolean);
+    .filter(isSafeExplicitOrigin);
 
-  if (process.env.NODE_ENV === "production" && envOrigins.length > 0) {
-    return envOrigins;
+  if (process.env.NODE_ENV === "production") {
+    return Array.from(new Set(envOrigins));
   }
 
   return Array.from(new Set([...DEFAULT_DEV_ORIGINS, ...envOrigins]));
@@ -33,11 +45,11 @@ function createCorsOptions(customOrigins) {
       }
 
       const allowedOrigins = customOrigins
-        ? customOrigins.map(normalizeOrigin).filter(Boolean)
+        ? customOrigins.map(normalizeOrigin).filter(isSafeExplicitOrigin)
         : getAllowedOrigins();
 
       const normalizedRequest = normalizeOrigin(requestOrigin);
-      if (allowedOrigins.includes("*") || allowedOrigins.includes(normalizedRequest)) {
+      if (allowedOrigins.includes(normalizedRequest)) {
         return callback(null, true);
       }
 

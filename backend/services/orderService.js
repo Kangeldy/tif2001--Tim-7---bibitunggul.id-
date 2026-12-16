@@ -1,5 +1,6 @@
 const supabaseAdmin = require("../config/supabaseAdmin");
 const { parsePagination, buildPaginationMeta } = require("../utils/pagination");
+const { sanitizeSearchPattern } = require("../utils/sanitize");
 
 const ORDER_SELECT_FIELDS = `
   id,
@@ -115,6 +116,11 @@ const createOrder = async (orderData) => {
     throw new Error("Data produk tidak valid");
   }
 
+  const parsedQty = Number(quantity);
+  if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+    throw new Error("Jumlah pesanan harus berupa angka lebih dari 0");
+  }
+
   const customerName = customer.name || "Pelanggan BibitUnggul";
   const customerPhone = customer.phone || "08123456789";
   const customerEmail = customer.email || "pembeli@bibitunggul.id";
@@ -181,12 +187,15 @@ const createOrder = async (orderData) => {
     dbProductId = Number(product.id);
   } else {
     // Cari produk di Supabase berdasarkan nama jika id-nya format demo 'prod-1'
-    const { data: matchedProduct } = await supabaseAdmin
-      .from("products")
-      .select("id")
-      .ilike("name", `%${product.name.trim()}%`)
-      .limit(1)
-      .maybeSingle();
+    const safeProductName = sanitizeSearchPattern(product.name);
+    const { data: matchedProduct } = safeProductName
+      ? await supabaseAdmin
+          .from("products")
+          .select("id")
+          .ilike("name", `%${safeProductName}%`)
+          .limit(1)
+          .maybeSingle()
+      : { data: null };
 
     if (matchedProduct) dbProductId = matchedProduct.id;
   }
@@ -294,11 +303,17 @@ const getAllOrders = async ({ email, status, search, page, limit, offset } = {})
   }
 
   if (status && String(status).trim()) {
-    query = query.ilike("status", String(status).trim());
+    const safeStatus = sanitizeSearchPattern(status);
+    if (safeStatus) {
+      query = query.ilike("status", safeStatus);
+    }
   }
 
   if (search && String(search).trim()) {
-    query = query.ilike("order_number", `%${String(search).trim()}%`);
+    const safeSearch = sanitizeSearchPattern(search);
+    if (safeSearch) {
+      query = query.ilike("order_number", `%${safeSearch}%`);
+    }
   }
 
   query = query.range(pagination.from, pagination.to);

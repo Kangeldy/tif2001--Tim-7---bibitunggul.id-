@@ -107,11 +107,16 @@ CREATE TABLE IF NOT EXISTS public.reviews (
 
 CREATE INDEX IF NOT EXISTS idx_addresses_user     ON public.addresses(user_id);
 CREATE INDEX IF NOT EXISTS idx_products_category  ON public.products(category_id);
+CREATE INDEX IF NOT EXISTS idx_products_active    ON public.products(is_active);
+CREATE INDEX IF NOT EXISTS idx_products_price     ON public.products(price);
+CREATE INDEX IF NOT EXISTS idx_products_created   ON public.products(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_carts_user         ON public.carts(user_id);
 CREATE INDEX IF NOT EXISTS idx_cart_items_cart    ON public.cart_items(cart_id);
 CREATE INDEX IF NOT EXISTS idx_cart_items_product ON public.cart_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user        ON public.orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_address     ON public.orders(address_id);
+CREATE INDEX IF NOT EXISTS idx_orders_created_at  ON public.orders(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status      ON public.orders(status);
 CREATE INDEX IF NOT EXISTS idx_order_items_order  ON public.order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_prod   ON public.order_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_product    ON public.reviews(product_id);

@@ -142,3 +142,12 @@ File skema & migrasi:
   # Verifikasi langsung terhadap server produksi cloud
   node scripts/verifyDbPoolStability.js --url https://domain-cloud-anda.com --concurrency 15 --rounds 3
   ```
+
+---
+
+## 6. Hardening Keamanan Produksi & Optimasi Kueri
+
+- **HTTP Security Headers (`helmet` di `app.js`):** Menonaktifkan header `X-Powered-By`, menerapkan `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options`, `Referrer-Policy: no-referrer`, serta `HSTS` pada lingkungan `production`.
+- **Kebijakan CORS Ketat (`config/corsConfig.js`):** Menolak wildcard (`*`) dan tidak melakukan fallback ke origin `localhost` saat `NODE_ENV=production`, sehingga hanya origin produksi resmi pada `CORS_ORIGINS` / `FRONTEND_URL` yang diizinkan.
+- **Audit Dependensi & Validasi Input:** Menjalankan `npm audit fix` (0 kerentanan Critical/High), memperkuat `sanitizeString` terhadap fragmen tag/event handler, memvalidasi parameter ID numerik, format email, dan panjang password pada endpoint auth, serta menyanitasi filter query pada `productService` dan `orderService`.
+- **Optimasi Kueri PostgreSQL Cloud:** Menambahkan agregasi SQL langsung (`COUNT`/`SUM`/`GROUP BY` berparameter) di `dashboardService.js` saat `pg.Pool` aktif serta indeks tabel (`erd_database/optimize_cloud_indexes.sql`) pada kolom `orders(created_at, status)` dan `products(is_active, price, created_at)`.

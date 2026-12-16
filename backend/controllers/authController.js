@@ -1,15 +1,26 @@
 const supabase = require("../config/supabaseClient");
 const supabaseAdmin = require("../config/supabaseAdmin");
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const rawEmail = req.body?.email;
+        const password = req.body?.password;
+        const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
 
         // Periksa input
         if (!email || !password) {
             return res.status(400).json({
                 success: false,
                 message: "Email dan password wajib diisi"
+            });
+        }
+
+        if (!EMAIL_REGEX.test(email)) {
+            return res.status(400).json({
+                success: false,
+                message: "Format email tidak valid"
             });
         }
 
@@ -88,16 +99,34 @@ const login = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Terjadi kesalahan pada server: " + error.message
+            message:
+                process.env.NODE_ENV === "production"
+                    ? "Terjadi kesalahan pada server"
+                    : "Terjadi kesalahan pada server: " + error.message
         });
     }
 };
 
 const register = async (req, res) => {
   try {
-    const { email, password, name } = req.body;
+    const rawEmail = req.body?.email;
+    const password = req.body?.password;
+    const name = req.body?.name;
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+
     if (!email || !password) {
       return res.status(400).json({ success: false, message: "Email dan password wajib diisi" });
+    }
+
+    if (!EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ success: false, message: "Format email tidak valid" });
+    }
+
+    if (typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password minimal terdiri dari 6 karakter"
+      });
     }
 
     // Gunakan supabaseAdmin untuk membuat akun dan langsung mengonfirmasi email (email_confirm: true)

@@ -1,3 +1,5 @@
+const dbPool = require("../config/dbPool");
+
 let supabase;
 try {
   supabase = require("../config/supabaseAdmin");
@@ -108,7 +110,174 @@ function summarizeOrderItems(rows) {
   };
 }
 
+/**
+ * Menjalankan agregasi statistik langsung di PostgreSQL (COUNT/SUM/GROUP BY)
+ * untuk meminimalkan transfer data dari database cloud ke server Express.
+ */
+async function getDashboardStatsFromPool({ startDate, endDate } = {}) {
+  const orderParams = [];
+  const orderConditions = [];
+  if (startDate) {
+    orderParams.push(startDate);
+    orderConditions.push(`created_at >= $${orderParams.length}`);
+  }
+  if (endDate) {
+    orderParams.push(endDate);
+    orderConditions.push(`created_at <= $${orderParams.length}`);
+  }
+  const orderWhereClause = orderConditions.length ? `WHERE ${orderConditions.join(" AND ")}` : "";
+
+  const [
+    productTotalsRes,
+    productCategoryRes,
+    orderTotalsRes,
+    orderStatusRes,
+    orderPaymentRes,
+    orderItemsRes,
+    usersRes,
+  ] = await Promise.all([
+    dbPool.queryWithRetry(
+      `SELECT
+        COUNT(*)::int AS total_products,
+        COUNT(*) FILTER (WHERE COALESCE(is_active, TRUE) = TRUE)::int AS active_products,
+        COALESCE(SUM(GREATEST(stock, 0)), 0)::bigint AS total_stock,
+        COALESCE(SUM(GREATEST(price, 0) * GREATEST(stock, 0)), 0)::numeric AS total_inventory_value,
+        COUNT(*) FILTER (WHERE stock > 0 AND stock <= 10)::int AS low_stock_products,
+        COUNT(*) FILTER (WHERE COALESCE(stock, 0) = 0)::int AS out_of_stock_products
+      FROM public.products`
+    ),
+    dbPool.queryWithRetry(
+      `SELECT
+        COALESCE(NULLIF(TRIM(c.name), ''), 'Lainnya') AS category,
+        COUNT(*)::int AS count,
+        COALESCE(SUM(GREATEST(p.stock, 0)), 0)::bigint AS total_stock,
+        COALESCE(SUM(GREATEST(p.price, 0) * GREATEST(p.stock, 0)), 0)::numeric AS inventory_value
+      FROM public.products p
+      LEFT JOIN public.categories c ON c.id = p.category_id
+      GROUP BY COALESCE(NULLIF(TRIM(c.name), ''), 'Lainnya')`
+    ),
+    dbPool.queryWithRetry(
+      `SELECT
+        COUNT(*)::int AS total_orders,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'pending')) <> 'cancelled')::int AS active_orders,
+        COALESCE(SUM(GREATEST(total_amount, 0)) FILTER (WHERE LOWER(COALESCE(status, 'pending')) <> 'cancelled'), 0)::numeric AS total_revenue,
+        COALESCE(SUM(GREATEST(total_amount, 0)) FILTER (WHERE LOWER(COALESCE(status, 'pending')) IN ('completed', 'paid')), 0)::numeric AS completed_revenue,
+        COALESCE(SUM(GREATEST(total_amount, 0)) FILTER (WHERE LOWER(COALESCE(status, 'pending')) = 'pending'), 0)::numeric AS pending_revenue
+      FROM public.orders
+      ${orderWhereClause}`,
+      orderParams
+    ),
+    dbPool.queryWithRetry(
+      `SELECT
+        LOWER(COALESCE(status, 'pending')) AS status,
+        COUNT(*)::int AS count,
+        COALESCE(SUM(GREATEST(total_amount, 0)), 0)::numeric AS sum
+      FROM public.orders
+      ${orderWhereClause}
+      GROUP BY LOWER(COALESCE(status, 'pending'))`,
+      orderParams
+    ),
+    dbPool.queryWithRetry(
+      `SELECT
+        LOWER(COALESCE(payment_method, 'unknown')) AS payment_method,
+        COUNT(*)::int AS count,
+        COALESCE(SUM(GREATEST(total_amount, 0)), 0)::numeric AS sum
+      FROM public.orders
+      ${orderWhereClause}
+      GROUP BY LOWER(COALESCE(payment_method, 'unknown'))`,
+      orderParams
+    ),
+    dbPool.queryWithRetry(
+      `SELECT
+        COALESCE(SUM(GREATEST(quantity, 0)), 0)::bigint AS total_items_sold,
+        COALESCE(SUM(GREATEST(subtotal, 0)), 0)::numeric AS total_items_subtotal
+      FROM public.order_items`
+    ),
+    dbPool.queryWithRetry(`SELECT COUNT(*)::int AS total_users FROM public.users`),
+  ]);
+
+  const prodRow = productTotalsRes.rows[0] || {};
+  const ordRow = orderTotalsRes.rows[0] || {};
+  const itemRow = orderItemsRes.rows[0] || {};
+  const userRow = usersRes.rows[0] || {};
+
+  const activeOrders = Number(ordRow.active_orders) || 0;
+  const totalRevenue = Number(ordRow.total_revenue) || 0;
+
+  const byStatus = {};
+  for (const row of orderStatusRes.rows || []) {
+    byStatus[row.status] = { count: Number(row.count) || 0, sum: Number(row.sum) || 0 };
+  }
+
+  const byPaymentMethod = {};
+  for (const row of orderPaymentRes.rows || []) {
+    byPaymentMethod[row.payment_method] = { count: Number(row.count) || 0, sum: Number(row.sum) || 0 };
+  }
+
+  const productsSummary = {
+    totalProducts: Number(prodRow.total_products) || 0,
+    activeProducts: Number(prodRow.active_products) || 0,
+    totalStock: Number(prodRow.total_stock) || 0,
+    totalInventoryValue: Number(prodRow.total_inventory_value) || 0,
+    lowStockProducts: Number(prodRow.low_stock_products) || 0,
+    outOfStockProducts: Number(prodRow.out_of_stock_products) || 0,
+    byCategory: (productCategoryRes.rows || []).map((row) => ({
+      category: row.category,
+      count: Number(row.count) || 0,
+      totalStock: Number(row.total_stock) || 0,
+      inventoryValue: Number(row.inventory_value) || 0,
+    })),
+  };
+
+  const ordersSummary = {
+    totalOrders: Number(ordRow.total_orders) || 0,
+    activeOrders,
+    totalRevenue,
+    completedRevenue: Number(ordRow.completed_revenue) || 0,
+    pendingRevenue: Number(ordRow.pending_revenue) || 0,
+    averageOrderValue: activeOrders > 0 ? Math.round(totalRevenue / activeOrders) : 0,
+    byStatus,
+    byPaymentMethod,
+  };
+
+  const totalItemsSold = Number(itemRow.total_items_sold) || 0;
+  const totalItemsSubtotal = Number(itemRow.total_items_subtotal) || 0;
+  const totalUsers = Number(userRow.total_users) || 0;
+
+  return {
+    summary: {
+      totalProducts: productsSummary.totalProducts,
+      totalStock: productsSummary.totalStock,
+      totalOrders: ordersSummary.totalOrders,
+      totalRevenue: ordersSummary.totalRevenue,
+      totalItemsSold,
+      totalUsers,
+    },
+    products: productsSummary,
+    orders: {
+      ...ordersSummary,
+      totalItemsSold,
+      totalItemsSubtotal,
+    },
+    users: {
+      totalUsers,
+    },
+    filter: {
+      startDate: startDate || null,
+      endDate: endDate || null,
+    },
+  };
+}
+
 const getDashboardStats = async ({ startDate, endDate } = {}) => {
+  if (dbPool.isPoolConfigured()) {
+    try {
+      return await getDashboardStatsFromPool({ startDate, endDate });
+    } catch (poolErr) {
+      console.warn("SQL pool dashboard fallback ke Supabase REST:", poolErr.message);
+    }
+  }
+
   const productsPromise = supabase
     .from("products")
     .select("id, price, stock, category, is_active", { count: "exact" });
@@ -171,4 +340,5 @@ const getDashboardStats = async ({ startDate, endDate } = {}) => {
 
 module.exports = {
   getDashboardStats,
+  getDashboardStatsFromPool,
 };
