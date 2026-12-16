@@ -35,7 +35,10 @@ const getAllProducts = async (filters = {}) => {
     .order(orderColumn, { ascending });
 
   if (category && String(category).trim()) {
-    query = query.ilike("category", String(category).trim());
+    const safeCategory = sanitizeSearchPattern(category);
+    if (safeCategory) {
+      query = query.ilike("category", safeCategory);
+    }
   }
 
   const safeSearch = sanitizeSearchPattern(search ?? q ?? "");
@@ -74,11 +77,20 @@ const getAllProducts = async (filters = {}) => {
   };
 };
 
+function parsePositiveIntId(id) {
+  if (!/^\d+$/.test(String(id))) return null;
+  const parsed = Number(id);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 const getProductById = async (id) => {
+  const numericId = parsePositiveIntId(id);
+  if (!numericId) return null;
+
   const { data, error } = await supabase
     .from("products")
     .select("*")
-    .eq("id", id)
+    .eq("id", numericId)
     .maybeSingle();
 
   if (error) throw error;
@@ -105,13 +117,16 @@ const createProduct = async (productData) => {
 };
 
 const updateProduct = async (id, productData) => {
+  const numericId = parsePositiveIntId(id);
+  if (!numericId) return null;
+
   const cleanData = Object.fromEntries(
     Object.entries(productData).filter(([_, v]) => v !== undefined)
   );
   const { data, error } = await supabase
     .from("products")
     .update(cleanData)
-    .eq("id", id)
+    .eq("id", numericId)
     .select()
     .maybeSingle();
 
@@ -120,10 +135,13 @@ const updateProduct = async (id, productData) => {
 };
 
 const deleteProduct = async (id) => {
+  const numericId = parsePositiveIntId(id);
+  if (!numericId) return null;
+
   const { data, error } = await supabase
     .from("products")
     .delete()
-    .eq("id", id)
+    .eq("id", numericId)
     .select()
     .maybeSingle();
 

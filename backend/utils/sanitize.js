@@ -19,10 +19,13 @@ function sanitizeString(value, { trim = true, stripTags = true } = {}) {
     cleaned = cleaned
       .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
       .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
-      .replace(/<[^>]+>/g, "");
+      .replace(/<[^>]+>/g, "")
+      .replace(/<\s*(?:script|iframe|object|embed|svg)\b[^>]*/gi, "");
   }
 
-  cleaned = cleaned.replace(/(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi, "");
+  cleaned = cleaned
+    .replace(/(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi, "")
+    .replace(/\bon[a-z]+\s*=/gi, "");
 
   return trim ? cleaned.trim() : cleaned;
 }

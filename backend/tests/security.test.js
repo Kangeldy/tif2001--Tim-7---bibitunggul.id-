@@ -46,6 +46,8 @@ jest.mock("../config/supabase", () => ({
   auth: { getUser: jest.fn() },
 }));
 
+const dbPool = require("../config/dbPool");
+const { getDashboardStatsFromPool } = require("../services/dashboardService");
 const app = require("../app");
 
 describe("Input Sanitization", () => {
@@ -162,5 +164,122 @@ describe("CORS Configuration", () => {
 
     expect(blockedRes.status).toBe(403);
     expect(blockedRes.body.success).toBe(false);
+  });
+
+  test("CORS produksi menolak wildcard (*) dan tidak fallback ke localhost dev", () => {
+    process.env.NODE_ENV = "production";
+    process.env.CORS_ORIGINS = "*, https://bibitunggul.id/";
+
+    expect(getAllowedOrigins()).toEqual(["https://bibitunggul.id"]);
+
+    process.env.CORS_ORIGINS = "";
+    delete process.env.FRONTEND_URL;
+    expect(getAllowedOrigins()).toEqual([]);
+
+    const strictOptions = createCorsOptions(["*", "https://bibitunggul.id"]);
+    strictOptions.origin("https://attacker.example", (err) => {
+      expect(err).toBeInstanceOf(Error);
+      expect(err.statusCode).toBe(403);
+    });
+  });
+});
+
+describe("Security Hardening (Helmet Headers, Auth Validation & SQL Aggregation)", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test("Express app menyertakan header keamanan Helmet dan menonaktifkan x-powered-by", async () => {
+    const res = await request(app).get("/");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["x-powered-by"]).toBeUndefined();
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(res.headers["referrer-policy"]).toBe("no-referrer");
+    expect(res.headers["content-security-policy"]).toContain("default-src 'self'");
+  });
+
+  test("Auth endpoint memvalidasi format email dan panjang minimum password", async () => {
+    const badLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "bukan-email", password: "123" });
+    expect(badLogin.status).toBe(400);
+
+    const shortPassRegister = await request(app)
+      .post("/api/auth/register")
+      .send({ email: "user@bibitunggul.id", password: "123", name: "User" });
+    expect(shortPassRegister.status).toBe(400);
+  });
+
+  test("GET /api/products/:id dengan ID non-numerik tidak memicu error DB dan mengembalikan 404", async () => {
+    const res = await request(app).get("/api/products/abc");
+    expect(res.status).toBe(404);
+    expect(res.body.success).toBe(false);
+  });
+
+  test("GET /api/products mensanitasi filter category sebelum dikirim ke kueri", async () => {
+    await request(app).get("/api/products?category=%3Cscript%3E1%3C/script%3Ebuah,name.eq.1)");
+    expect(mockQueryCalls).toContainEqual(["ilike", "category", "buah name.eq.1"]);
+  });
+
+  test("getDashboardStatsFromPool menjalankan agregasi SQL COUNT/SUM berparameter dengan aman", async () => {
+    const querySpy = jest
+      .spyOn(dbPool, "queryWithRetry")
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            total_products: 5,
+            active_products: 4,
+            total_stock: "120",
+            total_inventory_value: "2500000",
+            low_stock_products: 1,
+            out_of_stock_products: 0,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ category: "Buah", count: 3, total_stock: "70", inventory_value: "1800000" }],
+      })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            total_orders: 4,
+            active_orders: 3,
+            total_revenue: "300000",
+            completed_revenue: "200000",
+            pending_revenue: "100000",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ status: "completed", count: 2, sum: "200000" }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ payment_method: "transfer", count: 2, sum: "200000" }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ total_items_sold: "9", total_items_subtotal: "300000" }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ total_users: 12 }],
+      });
+
+    const stats = await getDashboardStatsFromPool({
+      startDate: "2026-12-01",
+      endDate: "2026-12-16",
+    });
+
+    expect(querySpy).toHaveBeenCalledTimes(7);
+    expect(querySpy.mock.calls[2][1]).toEqual(["2026-12-01", "2026-12-16"]);
+    expect(stats.summary).toEqual({
+      totalProducts: 5,
+      totalStock: 120,
+      totalOrders: 4,
+      totalRevenue: 300000,
+      totalItemsSold: 9,
+      totalUsers: 12,
+    });
+    expect(stats.orders.averageOrderValue).toBe(100000);
   });
 });
