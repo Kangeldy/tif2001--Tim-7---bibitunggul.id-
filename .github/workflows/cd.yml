@@ -31,7 +31,7 @@ jobs:
           npm run build
 
       - name: Trigger Vercel Production Deploy
-        if: ${{ env.VERCEL_TOKEN != '' }}
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
